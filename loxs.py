@@ -23,7 +23,6 @@ try:
     from git import Repo
     import yaml
     import shutil
-    from flask import session
     from concurrent.futures import Executor
     import urllib
     import signal
@@ -671,7 +670,7 @@ try:
     
             
             
-    def run_sql_scanner(scan_state=None):
+    def run_sql_scanner(args, scan_state=None):
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
             init(autoreset=True)
             
@@ -728,18 +727,16 @@ try:
             def handle_exception(exc_type, exc_value, exc_traceback, vulnerable_urls, total_found, total_scanned, start_time):
                 if issubclass(exc_type, KeyboardInterrupt):
                     print(f"\n{Fore.YELLOW}Program terminated by the user!")
-                    save_results(vulnerable_urls, total_found, total_scanned, start_time)
-                    sys.exit(0)
+                    output_file = args.output if hasattr(args, 'output') else None
+                    save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file)
                 else:
                     print(f"\n{Fore.RED}An unexpected error occurred: {exc_value}")
-                    sys.exit(0)
 
-            def save_results(vulnerable_urls, total_found, total_scanned, start_time):
-                generate_report = input(f"{Fore.CYAN}\n[?] Do you want to generate an HTML report? (y/n): ").strip().lower()
-                if generate_report == 'y':
+            def save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file=None):
+                if output_file:
                     html_content = generate_html_report("Structured Query Language Injection (SQLi)", total_found, total_scanned, int(time.time() - start_time), vulnerable_urls)
-                    filename = input(f"{Fore.CYAN}[?] Enter the filename for the HTML report: ").strip()
-                    report_file = save_html_report(html_content, filename)
+                    report_file = save_html_report(html_content, output_file)
+                    print(f"{Fore.GREEN}[✓] Report saved to: {report_file}")
                     
             def prompt_for_urls():
                 while True:
@@ -800,35 +797,35 @@ try:
                 print(Fore.YELLOW + bottom_border)
 
             def main():
-                clear_screen()
+                # Load URLs from args
+                if hasattr(args, 'url_file') and args.url_file:
+                    with open(args.url_file) as file:
+                        urls = [line.strip() for line in file if line.strip()]
+                elif hasattr(args, 'url') and args.url:
+                    urls = [args.url]
+                else:
+                    print(f"{Fore.RED}[!] Error: No URL or URL file provided")
+                    return
 
-                panel = Panel(r"""                                                       
-                  ___                                         
-      _________ _/ (_)  ______________ _____  ____  ___  _____
-    / ___/ __ `/ / /  / ___/ ___/ __ `/ __ \/ __ \/ _ \/ ___/
-   (__  ) /_/ / / /  (__  ) /__/ /_/ / / / / / / /  __/ /    
-  /____/\__, /_/_/  /____/\___/\__,_/_/ /_/_/ /_/\___/_/     
-            /_/                                                
-""",
-                style="bold green",
-                border_style="blue",
-                expand=False
-                )
-                rich_print(panel, "\n")
+                # Load payloads from args
+                with open(args.payloads, 'r', encoding='utf-8') as f:
+                    payloads = [line.strip() for line in f if line.strip()]
 
-                print(Fore.GREEN + "Welcome to the SQL Testing Tool!\n")
+                # Get cookie from args
+                cookie = args.cookie if hasattr(args, 'cookie') else None
 
-                urls = prompt_for_urls()
-                payloads = prompt_for_payloads()
-                
-                cookie = input("[?] Enter the cookie to include in the GET request (press Enter if none): ").strip() or None
+                # Get threads from args
+                max_threads = max(0, min(10, args.threads))
 
-                threads = int(input("[?] Enter the number of concurrent threads (0-10, press Enter for 5): ").strip() or 5)
-                print(f"\n{Fore.YELLOW}[i] Loading, Please Wait...")
-                clear_screen()
-                print(f"{Fore.CYAN}[i] Starting scan...\n")
+                # Print status messages
+                print(Fore.CYAN + f"[i] SQLi Scanner Started")
+                print(Fore.CYAN + f"[i] URLs to scan: {len(urls)}")
+                print(Fore.CYAN + f"[i] Payloads loaded: {len(payloads)}")
+                print(Fore.CYAN + f"[i] Threads: {max_threads}")
+                if cookie:
+                    print(Fore.CYAN + f"[i] Cookie: {cookie}")
+                print()
                 vulnerable_urls = []
-                first_vulnerability_prompt = True
 
                 single_url_scan = len(urls) == 1
                 start_time = time.time()
@@ -837,7 +834,7 @@ try:
                     
                 get_random_user_agent()
                 try:
-                    if threads == 0:
+                    if max_threads == 0:
                         for url in urls:
                             box_content = f" → Scanning URL: {url} "
                             box_width = max(len(box_content) + 2, 40)
@@ -887,7 +884,7 @@ try:
                                 total_scanned += 1
                                 
                     else:
-                        with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as executor:
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=max_threads) as executor:
                             for url in urls:
                                 box_content = f" → Scanning URL: {url} "
                                 box_width = max(len(box_content) + 2, 40)
@@ -921,11 +918,6 @@ try:
                                         print(f"{Fore.GREEN}[✓]{Fore.CYAN} Vulnerable: {Fore.GREEN}{encoded_url_with_payload}{Fore.CYAN} - Response Time: {response_time:.2f} seconds")
                                         vulnerable_urls.append(url_with_payload)
                                         total_found += 1
-                                        if single_url_scan and first_vulnerability_prompt:
-                                            continue_scan = input(f"{Fore.CYAN}\n[?] Vulnerability found. Do you want to continue testing other payloads? (y/n, press Enter for n): ").strip().lower()
-                                            if continue_scan != 'y':
-                                                break
-                                            first_vulnerability_prompt = False
 
                                     else:
                                         stripped_payload = url_with_payload.replace(url, '')
@@ -947,22 +939,22 @@ try:
                                     total_scanned += 1
 
                     print_scan_summary(total_found, total_scanned, start_time)
-                    save_results(vulnerable_urls, total_found, total_scanned, start_time)
+                    output_file = args.output if hasattr(args, 'output') else None
+                    save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file)
                 except Exception as e:
                     print(f"{Fore.RED}An error occurred: {str(e)}")
                 finally:
                     if 'executor' in locals():
                         executor.shutdown(wait=False)
-                    sys.exit(0)
 
             if __name__ == "__main__":
                 try:
                     main()
                 except KeyboardInterrupt:
-                    sys.exit(0)
+                    pass
 
 
-    def run_xss_scanner(scan_state=None):
+    def run_xss_scanner(args, scan_state=None):
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         logging.getLogger('WDM').setLevel(logging.ERROR)
         logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -977,7 +969,7 @@ try:
                     return [line.strip() for line in file if line.strip()]
             except Exception as e:
                 print(Fore.RED + f"[!] Error loading payloads: {e}")
-                exit()
+                return []
 
         def generate_payload_urls(url, payload):
             url_combinations = []
@@ -1130,22 +1122,11 @@ try:
             for line in summary:
                 print(Fore.YELLOW + line)
 
-        def save_results(vulnerable_urls, total_found, total_scanned, start_time):
-            action = input(Fore.CYAN + "[?] Do you want to generate an HTML report? (y/n): ").strip().lower()
-            if action == 'y':
+        def save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file=None):
+            if output_file:
                 html_content = generate_html_report("Cross-Site Scripting (XSS)", total_found, total_scanned, int(time.time() - start_time), vulnerable_urls)
-                
-                filename = input(Fore.CYAN + "[?] Enter the filename for the HTML report or press Enter to use 'xssreport.html': ").strip()
-                if not filename:
-                    filename = 'xssreport.html'
-                    print(Fore.YELLOW + "[i] No filename provided. Using 'xssreport.html'.")
-
-                print(f"DEBUG: Chosen filename: '{filename}'")
-                
-                report_file = save_html_report(html_content, filename)
-            else:
-                print(Fore.RED + "\nExiting...")
-                exit()
+                report_file = save_html_report(html_content, output_file)
+                print(Fore.GREEN + f"[✓] Report saved to: {report_file}")
 
         def get_file_path(prompt_text):
             completer = PathCompleter()
@@ -1195,31 +1176,49 @@ try:
                     print(Fore.GREEN + "Welcome to the XSS Scanner!\n")
 
         def main():
-            clear_screen()
-            panel = Panel(r"""
-    _  __________  ____________   _  ___  __________
-   | |/_/ __/ __/ / __/ ___/ _ | / |/ / |/ / __/ _  |
-   >  <_\ \_\ \  _\ \/ /__/ __ |/    /    / _// , _/
-  /_/|_/___/___/ /___/\___/_/ |_/_/|_/_/|_/___/_/|_|  
-                """,
-                        style="bold green",
-                        border_style="blue",
-                        expand=False
-                    )
+            # Load URLs from args.url or args.url_file
+            urls = []
+            if hasattr(args, 'url') and args.url:
+                urls = [args.url]
+            elif hasattr(args, 'url_file') and args.url_file:
+                try:
+                    with open(args.url_file) as file:
+                        urls = [line.strip() for line in file if line.strip()]
+                except Exception as e:
+                    print(Fore.RED + f"[!] Error reading URL file: {e}")
+                    return
+            else:
+                print(Fore.RED + "[!] No URL or URL file provided")
+                return
 
-            console.print(panel, "\n")
-            print(Fore.GREEN + "Welcome to the XSS Testing Tool!\n")
-            urls = prompt_for_urls()
+            # Load payloads from args.payloads
+            if not hasattr(args, 'payloads') or not args.payloads:
+                print(Fore.RED + "[!] No payloads file provided")
+                return
 
-            payload_file = prompt_for_valid_file_path("[?] Enter the path to the payloads file: ")
-            
+            payload_file = args.payloads
+            if not os.path.isfile(payload_file):
+                print(Fore.RED + f"[!] Payloads file not found: {payload_file}")
+                return
+
+            # Get timeout from args
+            timeout = args.timeout if hasattr(args, 'timeout') else 0.5
+
+            # Print status messages
+            print(Fore.CYAN + f"[i] XSS Scanner Started")
+            print(Fore.CYAN + f"[i] URLs to scan: {len(urls)}")
+
+            # Load and count payloads
             try:
-                timeout = float(input(Fore.CYAN + "Enter the timeout duration for each request (Press Enter for 0.5): "))
-            except ValueError:
-                timeout = 0.5
+                with open(payload_file, "r") as file:
+                    payloads = [line.strip() for line in file if line.strip()]
+                print(Fore.CYAN + f"[i] Payloads loaded: {len(payloads)}")
+            except Exception as e:
+                print(Fore.RED + f"[!] Error loading payloads: {e}")
+                return
 
-            clear_screen()
-            print(f"{Fore.CYAN}[i] Starting scan...\n")
+            print(Fore.CYAN + f"[i] Timeout: {timeout}s")
+            print()
 
             scan_state = {'vulnerability_found': False, 'total_found': 0, 'vulnerable_urls': []}
             all_vulnerable_urls = []
@@ -1228,11 +1227,7 @@ try:
 
             try:
                 for url in urls:
-                    box_content = f" → Scanning URL: {url} "
-                    box_width = max(len(box_content) + 2, 40)
-                    print(Fore.YELLOW + "\n┌" + "─" * (box_width - 2) + "┐")
-                    print(Fore.YELLOW + f"│{box_content.center(box_width - 2)}│")
-                    print(Fore.YELLOW + "└" + "─" * (box_width - 2) + "┘\n")
+                    print(Fore.YELLOW + f"\n[→] Scanning URL: {url}\n")
 
                     vulnerable_urls, scanned = run_scan([url], payload_file, timeout, scan_state)
                     all_vulnerable_urls.extend(vulnerable_urls)
@@ -1241,12 +1236,13 @@ try:
             except KeyboardInterrupt:
                 print(Fore.RED + "\n[!] Scan interrupted by the user.")
                 print_scan_summary(scan_state['total_found'], total_scanned, start_time)
-                save_results(scan_state['vulnerable_urls'], scan_state['total_found'], total_scanned, start_time)
-                exit()
+                output_file = args.output if hasattr(args, 'output') else None
+                save_results(scan_state['vulnerable_urls'], scan_state['total_found'], total_scanned, start_time, output_file)
+                return
 
             print_scan_summary(scan_state['total_found'], total_scanned, start_time)
-            save_results(scan_state['vulnerable_urls'], scan_state['total_found'], total_scanned, start_time)
-            exit()
+            output_file = args.output if hasattr(args, 'output') else None
+            save_results(scan_state['vulnerable_urls'], scan_state['total_found'], total_scanned, start_time, output_file)
 
 
         if __name__ == "__main__":
@@ -1254,10 +1250,9 @@ try:
                 main()
             except KeyboardInterrupt:
                 print(Fore.RED + "\n[!] Scan interrupted by the user. Exiting...")
-                sys.exit()
 
 
-    def run_or_scanner(scan_state=None):
+    def run_or_scanner(args, scan_state=None):
             
 
         init()
@@ -1566,54 +1561,60 @@ try:
                 print(Fore.YELLOW + f"│ {line}{' ' * padding} │{Fore.YELLOW}")
             print(Fore.YELLOW + bottom_border)
 
-        def save_results(vulnerable_urls, total_found, total_scanned, start_time):
+        def save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file=None):
             if not scan_active:
                 return
-                
-            if vulnerable_urls:
+
+            if vulnerable_urls and output_file:
                 try:
-                    generate_report = input(f"{Fore.CYAN}\n[?] Vulnerabilities found! Generate HTML report? (y/n): ").strip().lower()
-                    if generate_report == 'y':
-                        html_content = generate_html_report("Open Redirect (OR)", total_found, total_scanned, int(time.time() - start_time), vulnerable_urls)
-                        filename = input(f"{Fore.CYAN}[?] Enter filename (or press Enter for default): ").strip()
-                        if not filename:
-                            filename = f"open_redirect_report_{int(time.time())}.html"
-                        report_file = save_html_report(html_content, filename)
-                        if report_file:
-                            print(Fore.GREEN + f"[✓] Report saved to: {report_file}")
-                except:
-                    pass
+                    html_content = generate_html_report("Open Redirect (OR)", total_found, total_scanned, int(time.time() - start_time), vulnerable_urls)
+                    report_file = save_html_report(html_content, output_file)
+                    if report_file:
+                        print(Fore.GREEN + f"[✓] Report saved to: {report_file}")
+                except Exception as e:
+                    print(Fore.RED + f"[!] Error saving report: {str(e)}")
+            elif vulnerable_urls and not output_file:
+                print(Fore.YELLOW + "\n[i] Vulnerabilities found but no output file specified.")
             elif total_scanned > 0:
                 print(Fore.YELLOW + "\n[i] No vulnerabilities found.")
             else:
                 print(Fore.RED + "[!] No URLs were scanned.")
 
-        clear_screen()
-
-        panel = Panel(r"""
-   ____  ___    ____________   _  ___  __________
-  / __ \/ _ \  / __/ ___/ _ | / |/ / |/ / __/ _  |
- / /_/ / , _/ _\ \/ /__/ __ |/    /    / _// , _/
-/____//_/|_| /___/\___/_/ |_/_/|_/_/|_/___/_/|_| 
-            
-                            """,
-            style="bold green",
-            border_style="blue",
-            expand=False
-        )
-        rich_print(panel, "\n")
-        print(Fore.GREEN + "Welcome to the Open Redirect Testing Tool!\n")
 
         try:
-            urls = prompt_for_urls()
-            payloads = prompt_for_payloads()
+            # Load URLs from command line arguments
+            urls = []
+            if args.url:
+                urls = [args.url]
+            elif args.url_file:
+                if not os.path.isfile(args.url_file):
+                    print(Fore.RED + f"[!] File not found: {args.url_file}")
+                    return
+                with open(args.url_file) as file:
+                    urls = [line.strip() for line in file if line.strip()]
+            else:
+                print(Fore.RED + "[!] You must provide either --url or --url-file")
+                return
 
-            max_threads_input = input("[?] Enter the number of concurrent threads (0-10, press Enter for 5): ").strip()
-            max_threads = int(max_threads_input) if max_threads_input.isdigit() and 0 <= int(max_threads_input) <= 10 else 5
+            # Load payloads from command line arguments
+            payloads = []
+            if args.payloads:
+                if not os.path.isfile(args.payloads):
+                    print(Fore.RED + f"[!] Payloads file not found: {args.payloads}")
+                    return
+                with open(args.payloads, 'r', encoding='utf-8') as f:
+                    payloads = [line.strip() for line in f if line.strip()]
+            else:
+                print(Fore.RED + "[!] You must provide --payloads file")
+                return
 
-            print(Fore.YELLOW + "\n[i] Loading, Please Wait...")
-            clear_screen()
-            print(Fore.CYAN + "[i] Starting scan...\n")
+            max_threads = max(0, min(10, args.threads))
+
+            print(Fore.CYAN + f"[i] Open Redirect Scanner Started")
+            print(Fore.CYAN + f"[i] URLs to scan: {len(urls)}")
+            print(Fore.CYAN + f"[i] Payloads loaded: {len(payloads)}")
+            print(Fore.CYAN + f"[i] Threads: {max_threads}")
+            print()
 
             total_found = 0
             total_scanned = 0
@@ -1636,13 +1637,7 @@ try:
                         'total_found': 0,
                         'total_scanned': 0
                     }
-                    
-                    box_content = f" → Scanning URL: {url} "
-                    box_width = max(len(box_content) + 2, 40)
-                    print(Fore.YELLOW + "\n┌" + "─" * (box_width - 2) + "┐")
-                    print(Fore.YELLOW + f"│{box_content.center(box_width - 2)}│")
-                    print(Fore.YELLOW + "└" + "─" * (box_width - 2) + "┘\n\n")
-                    
+
                     found, urls_with_payloads = test_open_redirect(url, payloads, max_threads)
                     total_found += found
                     total_scanned += len(payloads)
@@ -1654,7 +1649,7 @@ try:
                     scan_state['total_scanned'] += current_scan_state['total_scanned']
 
             print_scan_summary(total_found, total_scanned, start_time)
-            save_results(vulnerable_urls, total_found, total_scanned, start_time)
+            save_results(vulnerable_urls, total_found, total_scanned, start_time, args.output)
 
             if scan_state['vulnerability_found']:
                 print(Fore.GREEN + f"\n[+] Vulnerabilities found: {scan_state['total_found']}")
@@ -1685,9 +1680,7 @@ try:
                 print(Fore.YELLOW + "\n[-] No vulnerabilities found.")
                 print(Fore.CYAN + f"\n[i] Total URLs scanned: {scan_state['total_scanned']}")
 
-            sys.exit()
-
-    def run_lfi_scanner(scan_state=None):
+    def run_lfi_scanner(args, scan_state=None):
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
         init(autoreset=True)
@@ -1766,52 +1759,38 @@ try:
                         print(Fore.RED + f"[!] Exception occurred for payload {payload}: {str(e)}")
             return found_vulnerabilities, vulnerable_urls
 
-        def save_results(vulnerable_urls, total_found, total_scanned, start_time):
-            generate_report = input(f"{Fore.CYAN}\n[?] Do you want to generate an HTML report? (y/n): ").strip().lower()
-            if generate_report == 'y':
+        def save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file=None):
+            if output_file:
                 html_content = generate_html_report("Local File Inclusion (LFI)", total_found, total_scanned, int(time.time() - start_time), vulnerable_urls)
-                filename = input(f"{Fore.CYAN}[?] Enter the filename for the HTML report: ").strip()
-                report_file = save_html_report(html_content, filename)
-                
-        def prompt_for_urls():
-            while True:
-                try:
-                    url_input = get_file_path("[?] Enter the path to the input file containing the URLs (or press Enter to input a single URL): ")
-                    if url_input:
-                        if not os.path.isfile(url_input):
-                            raise FileNotFoundError(f"File not found: {url_input}")
-                        with open(url_input) as file:
-                            urls = [line.strip() for line in file if line.strip()]
-                        return urls
-                    else:
-                        single_url = input(Fore.CYAN + "[?] Enter a single URL to scan: ").strip()
-                        if single_url:
-                            return [single_url]
-                        else:
-                            print(Fore.RED + "[!] You must provide either a file with URLs or a single URL.")
-                            input(Fore.YELLOW + "\n[i] Press Enter to try again...")
-                            clear_screen()
-                            print(Fore.GREEN + "Welcome to the LFI Testing Tool!\n")
-                except Exception as e:
-                    print(Fore.RED + f"[!] Error reading input file: {url_input}. Exception: {str(e)}")
-                    input(Fore.YELLOW + "[i] Press Enter to try again...")
-                    clear_screen()
-                    print(Fore.GREEN + "Welcome to the LFI Testing Tool! - AnonKryptiQuz x 1hehaq x Coffinxp x Hexsh1dow x Naho x Hghost010\n")
+                report_file = save_html_report(html_content, output_file)
+                print(f"{Fore.GREEN}[+] HTML report saved to: {report_file}{Style.RESET_ALL}")
 
-        def prompt_for_payloads():
-            while True:
-                try:
-                    payload_input = get_file_path("[?] Enter the path to the payloads file: ")
-                    if not os.path.isfile(payload_input):
-                        raise FileNotFoundError(f"File not found: {payload_input}")
-                    with open(payload_input, 'r', encoding='utf-8') as f:
-                        payloads = [line.strip() for line in f if line.strip()]
-                    return payloads
-                except Exception as e:
-                    print(Fore.RED + f"[!] Error reading payload file: {payload_input}. Exception: {str(e)}")
-                    input(Fore.YELLOW + "[i] Press Enter to try again...")
-                    clear_screen()
-                    print(Fore.GREEN + "Welcome to the LFI Testing Tool!\n")
+        def load_urls(args):
+            try:
+                if args.url_file:
+                    if not os.path.isfile(args.url_file):
+                        print(f"{Fore.RED}[!] Error: URL file not found: {args.url_file}{Style.RESET_ALL}")
+                        sys.exit(1)
+                    with open(args.url_file) as file:
+                        urls = [line.strip() for line in file if line.strip()]
+                    return urls
+                else:
+                    return [args.url]
+            except Exception as e:
+                print(f"{Fore.RED}[!] Error reading URLs: {str(e)}{Style.RESET_ALL}")
+                sys.exit(1)
+
+        def load_payloads(payload_file):
+            try:
+                if not os.path.isfile(payload_file):
+                    print(f"{Fore.RED}[!] Error: Payload file not found: {payload_file}{Style.RESET_ALL}")
+                    sys.exit(1)
+                with open(payload_file, 'r', encoding='utf-8') as f:
+                    payloads = [line.strip() for line in f if line.strip()]
+                return payloads
+            except Exception as e:
+                print(f"{Fore.RED}[!] Error reading payload file: {str(e)}{Style.RESET_ALL}")
+                sys.exit(1)
                     
         def print_scan_summary(total_found, total_scanned, start_time):
             summary = [
@@ -1832,51 +1811,21 @@ try:
             print(Fore.YELLOW + bottom_border)
 
 
-        def get_file_path(prompt_text):
-            completer = PathCompleter()
-            return prompt(prompt_text, completer=completer).strip()
+        # Load configuration from CLI arguments
+        urls = load_urls(args)
+        payloads = load_payloads(args.payloads)
 
-        clear_screen()
+        # Parse success criteria
+        success_criteria = [pattern.strip() for pattern in args.success_criteria.split(',') if pattern.strip()]
 
-        required_packages = {
-            'requests': '2.28.1',
-            'prompt_toolkit': '3.0.36',
-            'colorama': '0.4.6'
-        }
+        # Validate and set thread count
+        max_threads = max(0, min(10, args.threads))
 
-        check_and_install_packages(required_packages)
-
-        clear_screen()
-
-        panel = Panel(
-        r"""
-    __    __________   _____                                 
-   / /   / ____/  _/  / ___/_________ _____  ____  ___  _____
-  / /   / /_   / /    \__ \/ ___/ __ `/ __ \/ __ \/ _ \/ ___/
- / /___/ __/ _/ /    ___/ / /__/ /_/ / / / / / / /  __/ /    
-/_____/_/   /___/   /____/\___/\__,_/_/ /_/_/ /_/\___/_/     
-                                                        
-                                                  
-            """,
-        style="bold green",
-        border_style="blue",
-        expand=False
-        )
-        rich_print(panel, "\n")
-
-        print(Fore.GREEN + "Welcome to the LFI Testing Tool!\n")
-
-        urls = prompt_for_urls()
-        payloads = prompt_for_payloads()
-        success_criteria_input = input("[?] Enter the success criteria patterns (comma-separated, e.g: 'root:,admin:', press Enter for 'root:x:0:'): ").strip()
-        success_criteria = [pattern.strip() for pattern in success_criteria_input.split(',')] if success_criteria_input else ['root:x:0:']
-        
-        max_threads_input = input("[?] Enter the number of concurrent threads (0-10, press Enter for 5): ").strip()
-        max_threads = int(max_threads_input) if max_threads_input.isdigit() and 0 <= int(max_threads_input) <= 10 else 5
-
-        print(Fore.YELLOW + "\n[i] Loading, Please Wait...")
-        clear_screen()
-        print(Fore.CYAN + "[i] Starting scan...\n")
+        print(Fore.CYAN + f"[i] LFI Scanner Started")
+        print(Fore.CYAN + f"[i] URLs to scan: {len(urls)}")
+        print(Fore.CYAN + f"[i] Payloads loaded: {len(payloads)}")
+        print(Fore.CYAN + f"[i] Threads: {max_threads}")
+        print(Fore.CYAN + f"[i] Success criteria: {', '.join(success_criteria)}\n")
 
         for url in urls:
             get_random_user_agent()
@@ -1907,7 +1856,7 @@ try:
                 vulnerable_urls.extend(urls_with_payloads)
 
         print_scan_summary(total_found, total_scanned, start_time)
-        save_results(vulnerable_urls, total_found, total_scanned, start_time)
+        save_results(vulnerable_urls, total_found, total_scanned, start_time, args.output if hasattr(args, 'output') else None)
 
         if scan_state['vulnerability_found']:
             print(Fore.GREEN + f"\n[+] Vulnerabilities found: {scan_state['total_found']}")
@@ -1918,10 +1867,8 @@ try:
             print(Fore.YELLOW + "\n[-] No vulnerabilities found.")
 
         print(Fore.CYAN + f"\n[i] Total URLs scanned: {scan_state['total_scanned']}")
-
-        exit()
         
-    def run_crlf_scanner(scan_state=None):
+    def run_crlf_scanner(args, scan_state=None):
         init(autoreset=True)
 
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -2083,12 +2030,11 @@ try:
                 print(Fore.YELLOW + f"│ {line}{' ' * padding} │{Fore.YELLOW}")
             print(Fore.YELLOW + bottom_border)
 
-        def save_results(vulnerable_urls, total_found, total_scanned, start_time):
-            generate_report = input(f"{Fore.CYAN}\n[?] Do you want to generate an HTML report? (y/n): ").strip().lower()
-            if generate_report == 'y':
+        def save_results(vulnerable_urls, total_found, total_scanned, start_time, output_file=None):
+            if output_file:
                 html_content = generate_html_report("Carriage Return Line Feed Injection (CRLF)", total_found, total_scanned, int(time.time() - start_time), vulnerable_urls)
-                filename = input(f"{Fore.CYAN}[?] Enter the filename for the HTML report: ").strip()
-                report_file = save_html_report(html_content, filename)
+                report_file = save_html_report(html_content, output_file)
+                print(Fore.GREEN + f"[+] Report saved to: {report_file}")
 
         def get_file_path(prompt_text):
             return prompt(prompt_text, completer=PathCompleter())
@@ -2118,32 +2064,32 @@ try:
                     clear_screen()
                     print(f"{Fore.GREEN}Welcome to the CRLF Injection Testing Tool!\n")
         
-        clear_screen()
-        panel = Panel(
-        r"""
-   __________  __    ______
-  / ____/ __ \/ /   / ____/  ______________ _____  ____  ___  _____
- / /   / /_/ / /   / /_     / ___/ ___/ __ `/ __ \/ __ \/ _ \/ ___/
-/ /___/ _, _/ /___/ __/    (__  ) /__/ /_/ / / / / / / /  __/ /
-\____/_/ |_/_____/_/      /____/\___/\__,_/_/ /_/_/ /_/\___/_/
+        # Load URLs from args
+        urls = []
+        if args.url:
+            urls = [args.url]
+        elif args.url_file:
+            try:
+                with open(args.url_file) as file:
+                    urls = [line.strip() for line in file if line.strip()]
+            except FileNotFoundError:
+                print(Fore.RED + f"[!] Error: File not found: {args.url_file}")
+                return
+            except Exception as e:
+                print(Fore.RED + f"[!] Error reading file: {str(e)}")
+                return
 
-        """,
-        style="bold green",
-        border_style="blue",
-        expand=False
-        )
-        rich_print(panel, "\n")
+        if not urls:
+            print(Fore.RED + "[!] No URLs provided. Use --url or --url-file.")
+            return
 
-        print(Fore.GREEN + "Welcome to the CRLF Injection Testing Tool!\n")
+        # Set max threads from args
+        max_threads = max(1, min(10, args.threads))
 
-        urls = prompt_for_urls()
-        
-        max_threads_input = input("[?] Enter the number of concurrent threads (1-10, press Enter for 5): ").strip()
-        max_threads = int(max_threads_input) if max_threads_input.isdigit() and 1 <= int(max_threads_input) <= 10 else 5
-
-        print(Fore.YELLOW + "\n[i] Loading, Please Wait...")
-        clear_screen()
-        print(Fore.CYAN + "[i] Starting scan...\n")
+        # Print status messages
+        print(Fore.CYAN + f"[i] CRLF Scanner Started")
+        print(Fore.CYAN + f"[i] URLs to scan: {len(urls)}")
+        print(Fore.CYAN + f"[i] Threads: {max_threads}\n")
 
         total_found = 0
         total_scanned = 0
@@ -2159,22 +2105,13 @@ try:
             }
 
         for url in urls:
-            box_content = f" → Scanning URL: {url} "
-            box_width = max(len(box_content) + 2, 40)
-            print(Fore.YELLOW + "\n┌" + "─" * (box_width - 2) + "┐")
-            print(Fore.YELLOW + f"│{box_content.center(box_width - 2)}│")
-            print(Fore.YELLOW + "└" + "─" * (box_width - 2) + "┘\n")
-
             found, urls_with_payloads = test_crlf(url, max_threads)
             total_found += found
             total_scanned += len(generate_payloads(url))
             vulnerable_urls.extend(urls_with_payloads)
 
         print_scan_summary(total_found, total_scanned, start_time)
-        save_results(vulnerable_urls, total_found, total_scanned, start_time)
-
-        print(Fore.RED + "\nExiting...")
-        exit()
+        save_results(vulnerable_urls, total_found, total_scanned, start_time, args.output)
         
         
     
@@ -2315,55 +2252,109 @@ try:
         input("\nPress Enter to return to the main menu...")
 
 
-    def handle_selection(selection):
-        
-        if selection == '1':
-            clear_screen()
-            run_lfi_scanner()
+    def parse_arguments():
+        parser = argparse.ArgumentParser(
+            description='Loxs - Multi Vulnerability Scanner for Web Applications',
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog='''
+Examples:
+  # LFI Scanner
+  python3 loxs.py lfi -u https://example.com/?file= -p payloads/lfi.txt
+  python3 loxs.py lfi -uf urls.txt -p payloads/lfi.txt -sc "root:,admin:" -t 10
 
-        elif selection == '2':
-            clear_screen()
-            run_or_scanner()
+  # Open Redirect Scanner
+  python3 loxs.py or -u https://example.com/?redirect= -p payloads/or.txt
 
-        elif selection == '3':
-            clear_screen()
-            run_sql_scanner()
+  # SQL Injection Scanner
+  python3 loxs.py sqli -uf urls.txt -p payloads/sqli.txt -c "session=abc123" -t 5
 
-        elif selection == '4':
-            clear_screen()
-            run_xss_scanner()
+  # XSS Scanner
+  python3 loxs.py xss -u https://example.com/?q= -p payloads/xss.txt --timeout 1.0
 
-        elif selection == '5':
-            clear_screen()
-            run_crlf_scanner()
+  # CRLF Scanner
+  python3 loxs.py crlf -uf urls.txt -t 8
+            '''
+        )
 
-        elif selection == '6':
-            clear_screen()
-            run_update()
-            clear_screen()
+        subparsers = parser.add_subparsers(dest='mode', help='Scan mode', required=True)
 
-        elif selection == '7':
-            clear_screen()
-            print_exit_menu()
+        # LFI Scanner
+        lfi_parser = subparsers.add_parser('lfi', help='Local File Inclusion Scanner')
+        lfi_parser.add_argument('-u', '--url', help='Single URL to scan')
+        lfi_parser.add_argument('-uf', '--url-file', help='File containing URLs to scan')
+        lfi_parser.add_argument('-p', '--payloads', required=True, help='Path to payloads file')
+        lfi_parser.add_argument('-sc', '--success-criteria', help='Success criteria patterns (comma-separated, default: root:x:0:)', default='root:x:0:')
+        lfi_parser.add_argument('-t', '--threads', type=int, default=5, help='Number of concurrent threads (0-10, default: 5)')
+        lfi_parser.add_argument('-o', '--output', help='Output filename for HTML report')
 
-        else:
-            print_exit_menu()
+        # OR Scanner
+        or_parser = subparsers.add_parser('or', help='Open Redirect Scanner')
+        or_parser.add_argument('-u', '--url', help='Single URL to scan')
+        or_parser.add_argument('-uf', '--url-file', help='File containing URLs to scan')
+        or_parser.add_argument('-p', '--payloads', required=True, help='Path to payloads file')
+        or_parser.add_argument('-t', '--threads', type=int, default=5, help='Number of concurrent threads (0-10, default: 5)')
+        or_parser.add_argument('-o', '--output', help='Output filename for HTML report')
+
+        # SQLi Scanner
+        sqli_parser = subparsers.add_parser('sqli', help='SQL Injection Scanner')
+        sqli_parser.add_argument('-u', '--url', help='Single URL to scan')
+        sqli_parser.add_argument('-uf', '--url-file', help='File containing URLs to scan')
+        sqli_parser.add_argument('-p', '--payloads', required=True, help='Path to payloads file')
+        sqli_parser.add_argument('-c', '--cookie', help='Cookie string for authenticated requests')
+        sqli_parser.add_argument('-t', '--threads', type=int, default=5, help='Number of concurrent threads (0-10, default: 5)')
+        sqli_parser.add_argument('-o', '--output', help='Output filename for HTML report')
+
+        # XSS Scanner
+        xss_parser = subparsers.add_parser('xss', help='Cross-Site Scripting Scanner')
+        xss_parser.add_argument('-u', '--url', help='Single URL to scan')
+        xss_parser.add_argument('-uf', '--url-file', help='File containing URLs to scan')
+        xss_parser.add_argument('-p', '--payloads', required=True, help='Path to payloads file')
+        xss_parser.add_argument('--timeout', type=float, default=0.5, help='Timeout for alert detection (default: 0.5)')
+        xss_parser.add_argument('-o', '--output', help='Output filename for HTML report')
+
+        # CRLF Scanner
+        crlf_parser = subparsers.add_parser('crlf', help='CRLF Injection Scanner')
+        crlf_parser.add_argument('-u', '--url', help='Single URL to scan')
+        crlf_parser.add_argument('-uf', '--url-file', help='File containing URLs to scan')
+        crlf_parser.add_argument('-t', '--threads', type=int, default=5, help='Number of concurrent threads (1-10, default: 5)')
+        crlf_parser.add_argument('-o', '--output', help='Output filename for HTML report')
+
+        # Update command
+        update_parser = subparsers.add_parser('update', help='Update Loxs to latest version')
+
+        return parser.parse_args()
 
     stop_event = threading.Event()
     scan_running = True
 
     def main():
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        clear_screen()
 
-        while scan_running:
-            try:
-                display_menu()
-                choice = input(f"\n{Fore.CYAN}[?] Select an option (0-7): {Style.RESET_ALL}").strip()
-                handle_selection(choice)
-            except KeyboardInterrupt:
-                print_exit_menu()
-                break
+        args = parse_arguments()
+
+        # Validate URL input
+        if args.mode != 'update':
+            if not args.url and not args.url_file:
+                print(f"{Fore.RED}[!] Error: Either --url or --url-file must be provided{Style.RESET_ALL}")
+                sys.exit(1)
+
+            if args.url and args.url_file:
+                print(f"{Fore.RED}[!] Error: Cannot use both --url and --url-file{Style.RESET_ALL}")
+                sys.exit(1)
+
+        # Route to appropriate scanner based on mode
+        if args.mode == 'lfi':
+            run_lfi_scanner(args)
+        elif args.mode == 'or':
+            run_or_scanner(args)
+        elif args.mode == 'sqli':
+            run_sql_scanner(args)
+        elif args.mode == 'xss':
+            run_xss_scanner(args)
+        elif args.mode == 'crlf':
+            run_crlf_scanner(args)
+        elif args.mode == 'update':
+            run_update()
 
     if __name__ == "__main__":
         main()

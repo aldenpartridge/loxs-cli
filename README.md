@@ -37,9 +37,10 @@
 | `Multi-threaded Scanning`         | Improved performance through multi-threading.                               |
 | `Customizable Payloads`           | Adjust payloads to suit specific targets.                                   |
 | `Success Criteria`                | Modify success detection criteria for specific use cases.                   |
-| `User-friendly CLI`               | Simple and intuitive command-line interface.                                |
+| `Command-line Interface`          | Simple and powerful CLI for automation and scripting.                       |
 | `Save Vulnerable URLs`            | Option to save vulnerable URLs to a file for future reference.              |
 | `HTML Report Generation`          | Generates a detailed HTML report of found vulnerabilities.                  |
+| `Flexible Scanning Modes`         | Choose between single URL or batch scanning from files.                     |
 <!-- | `Share HTML Report via Telegram`  | Share HTML vulnerability reports directly through Telegram.                 | -->
 
 <br>
@@ -74,31 +75,103 @@ pip3 install -r requirements.txt
 ### Run the Script
 
 ```bash
-python3 loxs.py
+# Show help and available commands
+python3 loxs.py --help
+
+# Show help for specific scanner
+python3 loxs.py lfi --help
 ```
-<!-- to update the tool to the latest version
+
+## Usage Examples
+
+### LFI Scanner
 ```bash
-just edit the config.yml file with your tool directory
-after pressing 5 and exiting from the tool run the tool again it will run with an updated version
-``` -->
+# Scan single URL
+python3 loxs.py lfi -u "https://example.com/?file=" -p payloads/lfi.txt
+
+# Scan multiple URLs from file
+python3 loxs.py lfi -uf urls.txt -p payloads/lfi.txt
+
+# Custom success criteria and threads
+python3 loxs.py lfi -u "https://example.com/?file=" -p payloads/lfi.txt -sc "root:,admin:" -t 10
+
+# Generate HTML report
+python3 loxs.py lfi -uf urls.txt -p payloads/lfi.txt -o report.html
+```
+
+### Open Redirect Scanner
+```bash
+# Scan single URL
+python3 loxs.py or -u "https://example.com/?redirect=" -p payloads/or.txt
+
+# Scan multiple URLs with custom threads
+python3 loxs.py or -uf urls.txt -p payloads/or.txt -t 8
+```
+
+### SQLi Scanner
+```bash
+# Scan single URL
+python3 loxs.py sqli -u "https://example.com/?id=1" -p payloads/sqli/generic.txt
+
+# Scan with authentication cookie
+python3 loxs.py sqli -uf urls.txt -p payloads/sqli/generic.txt -c "session=abc123"
+
+# Sequential mode (0 threads)
+python3 loxs.py sqli -u "https://example.com/?id=1" -p payloads/sqli/generic.txt -t 0
+```
+
+### XSS Scanner
+```bash
+# Scan single URL
+python3 loxs.py xss -u "https://example.com/?q=" -p payloads/xss.txt
+
+# Custom alert timeout
+python3 loxs.py xss -uf urls.txt -p payloads/xss.txt --timeout 1.0
+
+# Generate HTML report
+python3 loxs.py xss -u "https://example.com/?search=" -p payloads/xss.txt -o xss_report.html
+```
+
+### CRLF Scanner
+```bash
+# Scan single URL (payloads auto-generated)
+python3 loxs.py crlf -u "https://example.com/redirect?url="
+
+# Scan multiple URLs
+python3 loxs.py crlf -uf urls.txt -t 8
+
+# Generate HTML report
+python3 loxs.py crlf -uf urls.txt -o crlf_report.html
+```
+
+### Update Tool
+```bash
+python3 loxs.py update
+```
 
 ----
 
-| Input Information         |                                                                                         |
-|---------------------------|-----------------------------------------------------------------------------------------|
-| Input URL/File            | Provide a single URL or an input file containing multiple URLs for scanning.            |
-| Payload File              | Select or provide a custom payload file for the specific type of vulnerability scanning.|
-| Success Criteria          | Define patterns or strings indicating a successful exploitation attempt.                |
-| Concurrent Threads        | Set the number of threads for multi-threaded scanning.                                  |
-| View and Save Results     | Display results in real-time during the scan, and save vulnerable URLs for future use.  |
+## Command-Line Options
+
+| Option | Description | Available In |
+|--------|-------------|--------------|
+| `-u, --url` | Single URL to scan | All scanners |
+| `-uf, --url-file` | File containing URLs (one per line) | All scanners |
+| `-p, --payloads` | Path to payloads file | LFI, OR, SQLi, XSS |
+| `-sc, --success-criteria` | Success criteria patterns (comma-separated) | LFI only |
+| `-c, --cookie` | Cookie string for authenticated requests | SQLi only |
+| `-t, --threads` | Number of concurrent threads (default: 5) | All scanners |
+| `--timeout` | Timeout for alert detection in seconds (default: 0.5) | XSS only |
+| `-o, --output` | Output filename for HTML report | All scanners |
 
 ----
 
 | Customization              |                                                                                          |
 |----------------------------|------------------------------------------------------------------------------------------|
 | Custom Payloads            | Modify or create payload files for different vulnerability types to target specific apps.|
-| Success Criteria           | Adjust the tool's success patterns to more accurately detect successful exploitations.   |
+| Success Criteria           | Adjust the tool's success patterns to more accurately detect successful exploitations (LFI). |
 | Concurrent Threads         | Control the number of threads used during the scan for performance optimization.         |
+| HTML Reports               | Generate detailed HTML reports of vulnerabilities found using `-o` option.               |
 
 
 ----
